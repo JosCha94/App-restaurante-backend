@@ -1,0 +1,227 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum TipoDocumento {
+  DNI
+  CE
+}
+
+enum CategoriaPlato {
+  Entradas
+  Fondos
+  Bebidas
+  Postres
+}
+
+enum ModalidadPedido {
+  local
+  delivery
+}
+
+enum EstadoCuenta {
+  en_curso
+  cerrado
+}
+
+enum EstadoDelivery {
+  listo_para_enviar
+  en_envio
+  enviado
+}
+
+enum EstadoRonda {
+  en_preparacion
+  listo_para_servir
+  servido
+}
+
+enum SlugPagina {
+  home
+  nosotros
+  locales
+  carta
+  header
+  footer
+}
+
+model Role {
+  id      Int       @id @default(autoincrement())
+  codigo  String    @unique
+  nombre  String
+  usuarios Usuario[]
+}
+
+model Usuario {
+  id               Int            @id @default(autoincrement())
+  nombres          String
+  apellidos        String
+  tipoDocumento    TipoDocumento
+  numeroDocumento  String         @unique
+  celular          String
+  correo           String         @unique
+  passwordHash     String
+  activo           Boolean        @default(true)
+  rolId            Int
+  rol              Role           @relation(fields: [rolId], references: [id])
+  creadoEn         DateTime       @default(now())
+  actualizadoEn    DateTime       @updatedAt
+
+  paginasActualizadas PaginaContenido[]
+  pedidosCamarero     Pedido[]              @relation("CamareroPedidos")
+  pedidosDelivery     Pedido[]              @relation("DeliveryPedidos")
+  historialCambios    PedidoHistorialEstado[]
+  auditoriaLogs       AuditoriaLog[]
+}
+
+model PaginaContenido {
+  id              Int          @id @default(autoincrement())
+  slug            SlugPagina   @unique
+  titulo          String
+  contenido       Json
+  actualizadoPorId Int?
+  actualizadoPor  Usuario?     @relation(fields: [actualizadoPorId], references: [id])
+  actualizadoEn   DateTime     @updatedAt
+}
+
+model Plato {
+  id                 Int            @id @default(autoincrement())
+  nombre             String
+  categoria          CategoriaPlato
+  precioSoles        Decimal        @db.Decimal(10, 2)
+  descripcionCorta   String
+  descripcionCarta   String         @db.Text
+  ingredientes       Json
+  porcion            String
+  alergenos          Json
+  imagenUrl          String
+  disponible         Boolean        @default(true)
+  mostrarEnHome      Boolean        @default(false)
+  ordenHome          Int?
+  creadoEn           DateTime       @default(now())
+  actualizadoEn      DateTime       @updatedAt
+  pedidoItems        PedidoItem[]
+}
+
+model Local {
+  id            Int      @id @default(autoincrement())
+  nombre        String
+  direccion     String
+  enlaceMapa    String
+  horario       String
+  telefono      String
+  tieneSalon    Boolean  @default(true)
+  tieneDelivery Boolean  @default(false)
+  galeriaFotos  Json
+  activo        Boolean  @default(true)
+  actualizadoEn DateTime @updatedAt
+  pedidos       Pedido[]
+}
+
+model Equipo {
+  id            Int      @id @default(autoincrement())
+  nombre        String
+  cargo         String
+  descripcion   String   @db.Text
+  fotoUrl       String
+  orden         Int      @default(0)
+  activo        Boolean  @default(true)
+  actualizadoEn DateTime @updatedAt
+
+  @@map("equipo")
+}
+
+model Pedido {
+  id                 Int              @id @default(autoincrement())
+  codigoPedido       String           @unique
+  modalidad          ModalidadPedido
+  estadoCuenta       EstadoCuenta     @default(en_curso)
+  clienteNombre      String
+  clienteNumDoc      String
+  localId            Int?
+  local              Local?           @relation(fields: [localId], references: [id])
+  camareroId         Int?
+  camarero           Usuario?         @relation("CamareroPedidos", fields: [camareroId], references: [id])
+  deliveryUsuarioId  Int?
+  deliveryUsuario    Usuario?         @relation("DeliveryPedidos", fields: [deliveryUsuarioId], references: [id])
+  estadoDelivery     EstadoDelivery?
+  asignadoEn         DateTime?
+  notasCocina        String?
+  totalSoles         Decimal          @db.Decimal(10, 2)
+  creadoEn           DateTime         @default(now())
+  actualizadoEn      DateTime         @updatedAt
+  rondas             RondaPedido[]
+  historialEstados   PedidoHistorialEstado[]
+
+  @@index([modalidad])
+  @@index([estadoCuenta])
+  @@index([localId])
+  @@index([clienteNombre])
+  @@index([clienteNumDoc])
+}
+
+model RondaPedido {
+  id           Int         @id @default(autoincrement())
+  pedidoId     Int
+  pedido       Pedido      @relation(fields: [pedidoId], references: [id], onDelete: Cascade)
+  numeroRonda  Int
+  estado       EstadoRonda @default(en_preparacion)
+  notasRonda   String?
+  creadoEn     DateTime    @default(now())
+  actualizadoEn DateTime   @updatedAt
+  items        PedidoItem[]
+  historialEstados PedidoHistorialEstado[]
+
+  @@unique([pedidoId, numeroRonda])
+}
+
+model PedidoItem {
+  id                     Int         @id @default(autoincrement())
+  rondaId                Int
+  ronda                  RondaPedido @relation(fields: [rondaId], references: [id], onDelete: Cascade)
+  platoId                Int
+  plato                  Plato       @relation(fields: [platoId], references: [id])
+  nombrePlatoSnapshot    String
+  precioUnitarioSnapshot Decimal     @db.Decimal(10, 2)
+  cantidad               Int
+  subtotalSoles          Decimal     @db.Decimal(10, 2)
+}
+
+model PedidoHistorialEstado {
+  id             Int          @id @default(autoincrement())
+  pedidoId       Int
+  pedido         Pedido       @relation(fields: [pedidoId], references: [id], onDelete: Cascade)
+  rondaId        Int?
+  ronda          RondaPedido? @relation(fields: [rondaId], references: [id], onDelete: SetNull)
+  estadoAnterior String?
+  estadoNuevo    String
+  cambiadoPorId  Int?
+  cambiadoPor    Usuario?     @relation(fields: [cambiadoPorId], references: [id])
+  creadoEn       DateTime     @default(now())
+
+  @@index([pedidoId])
+}
+
+model AuditoriaLog {
+  id               Int      @id @default(autoincrement())
+  usuarioId        Int?
+  usuario          Usuario? @relation(fields: [usuarioId], references: [id])
+  accion           String
+  entidad          String
+  entidadId        String
+  detalleResumen   String
+  datosAnteriores  Json?
+  datosNuevos      Json?
+  ipOrigen         String?
+  creadoEn         DateTime @default(now())
+
+  @@index([usuarioId])
+  @@index([entidad])
+  @@index([accion])
+  @@index([creadoEn])
+}

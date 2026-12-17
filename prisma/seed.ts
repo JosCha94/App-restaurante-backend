@@ -11,6 +11,7 @@ const ROLES = [
   { codigo: 'ADMIN', nombre: 'Administrador' },
   { codigo: 'GESTOR_CONTENIDO', nombre: 'Gestor de contenido' },
   { codigo: 'CAMARERO', nombre: 'Camarero' },
+  { codigo: 'COCINA', nombre: 'Cocina' },
   { codigo: 'DELIVERY', nombre: 'Repartidor delivery' },
 ] as const;
 
@@ -34,6 +35,9 @@ async function sembrarUsuarios() {
   });
   const rolCamarero = await prisma.role.findUniqueOrThrow({
     where: { codigo: 'CAMARERO' },
+  });
+  const rolCocina = await prisma.role.findUniqueOrThrow({
+    where: { codigo: 'COCINA' },
   });
   const rolDelivery = await prisma.role.findUniqueOrThrow({
     where: { codigo: 'DELIVERY' },
@@ -66,6 +70,15 @@ async function sembrarUsuarios() {
       celular: '998877665',
       correo: 'camarero@restaurante.pe',
       rolId: rolCamarero.id,
+    },
+    {
+      nombres: 'Rosa',
+      apellidos: 'Huamán Paredes',
+      tipoDocumento: 'DNI' as const,
+      numeroDocumento: '33445566',
+      celular: '955667788',
+      correo: 'cocina@restaurante.pe',
+      rolId: rolCocina.id,
     },
     {
       nombres: 'Ana',
@@ -251,6 +264,19 @@ async function sembrarLocales() {
   }
 }
 
+async function vincularUsuariosLocales() {
+  const sedeMiraflores = await prisma.local.findFirst({
+    where: { nombre: 'Sede Miraflores' },
+  });
+  if (!sedeMiraflores) {
+    return;
+  }
+  await prisma.usuario.updateMany({
+    where: { numeroDocumento: { in: ['87654321', '33445566'] } },
+    data: { localId: sedeMiraflores.id },
+  });
+}
+
 async function sembrarEquipo() {
   const miembros = [
     {
@@ -405,6 +431,8 @@ async function main() {
   await sembrarPaginas();
   console.log('Sembrando locales...');
   await sembrarLocales();
+  console.log('Vinculando sedes a usuarios...');
+  await vincularUsuariosLocales();
   console.log('Sembrando equipo...');
   await sembrarEquipo();
   console.log('Sembrando platos...');

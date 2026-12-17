@@ -9,7 +9,9 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { CrearUsuarioDto } from './dto/crear-usuario.dto.js';
 import { ActualizarRolDto } from './dto/actualizar-rol.dto.js';
 import { ActualizarEstadoDto } from './dto/actualizar-estado.dto.js';
+import { ActualizarLocalUsuarioDto } from './dto/actualizar-local.dto.js';
 import { AuditoriaService } from '../auditoria/auditoria.service.js';
+import { ROLES, type RolCodigo } from '../common/constants/roles.js';
 import {
   normalizarNumeroDocumento,
   validarFormatoNumeroDocumento,
@@ -44,6 +46,11 @@ export class UsuariosService {
       throw new BadRequestException('rolCodigo no existe');
     }
 
+    await this.validarLocalParaRol(dto.rolCodigo, dto.localId ?? null);
+    if (dto.localId !== undefined) {
+      await this.asegurarLocalActivo(dto.localId);
+    }
+
     const passwordHash = await bcrypt.hash(dto.password, 10);
 
     try {
@@ -57,8 +64,9 @@ export class UsuariosService {
           correo: dto.correo.toLowerCase(),
           passwordHash,
           rolId: rol.id,
+          localId: dto.localId ?? null,
         },
-        include: { rol: true },
+        include: this.includeUsuario(),
       });
 
       const { passwordHash: _, ...sinPassword } = usuario;
@@ -91,9 +99,7 @@ export class UsuariosService {
   async listar() {
     const usuarios = await this.prisma.usuario.findMany({
       orderBy: { id: 'asc' },
-      include: {
-        rol: { select: { id: true, codigo: true, nombre: true } },
-      },
+      include: this.includeUsuario(),
     });
     return usuarios.map(({ passwordHash: _, ...u }) => u);
   }
@@ -119,10 +125,12 @@ export class UsuariosService {
       throw new BadRequestException('rolCodigo no existe');
     }
 
+    await this.validarLocalParaRol(dto.rolCodigo, usuario.localId);
+
     const actualizado = await this.prisma.usuario.update({
       where: { id },
       data: { rolId: rol.id },
-      include: { rol: true },
+      include: this.includeUsuario(),
     });
 
     const { passwordHash: _, ...sinPassword } = actualizado;
@@ -154,7 +162,7 @@ export class UsuariosService {
     const actualizado = await this.prisma.usuario.update({
       where: { id },
       data: { activo: dto.activo },
-      include: { rol: true },
+      include: this.includeUsuario(),
     });
 
     const { passwordHash: _, ...sinPassword } = actualizado;
@@ -170,5 +178,80 @@ export class UsuariosService {
     });
 
     return sinPassword;
+  }
+
+  async actualizarLocal(
+    id: number,
+    dto: ActualizarLocalUsuarioDto,
+    adminId: number,
+    ipOrigen?: string,
+  ) {
+    const usuario = await this.prisma.usuario.findUnique({
+      where: { id },
+      include: { rol: true },
+    });
+    if (!usuario) {
+      throw new NotFoundException('Usuario no encontrado');
+    }
+
+    await this.validarLocalParaRol(
+      usuario.rol.codigo as RolCodigo,
+      dto.localId,
+    );
+    if (dto.localId !== null) {
+      await this.asegurarLocalActivo(dto.localId);
+    }
+
+    const actualizado = await this.prisma.usuario.update({
+      where: { id },
+      data: { localId: dto.localId },
+      include: this.includeUsuario(),
+    });
+
+    const { passwordHash: _, ...sinPassword } = actualizado;
+    await this.auditoria.registrar({
+      usuarioId: adminId,
+      accion: 'ACTUALIZAR_LOCAL',
+      entidad: 'Usuario',
+      entidadId: id,
+      detalleResumen: `Sede del usuario actualizada`,
+      datosAnteriores: { localId: usuario.localId },
+      datosNuevos: { localId: dto.localId },
+      ipOrigen,
+    });
+
+    return sinPassword;
+  }
+
+  private includeUsuario() {
+    return {
+      rol: { select: { id: true, codigo: true, nombre: true } },
+      local: { select: { id: true, nombre: true } },
+    } as const;
+  }
+
+  private async asegurarLocalActivo(localId: number) {
+    const local = await this.prisma.local.findFirst({
+      where: { id: localId, activo: true },
+    });
+    if (!local) {
+      throw new BadRequestException('localId no existe o la sede está inactiva');
+    }
+  }
+
+  private validarLocalParaRol(
+    rolCodigo: RolCodigo,
+    localId: number | null | undefined,
+  ) {
+    if (
+      (rolCodigo === ROLES.CAMARERO ||
+        rolCodigo === ROLES.COCINA ||
+        rolCodigo === ROLES.DELIVERY) &&
+      (localId === null || localId === undefined)
+    ) {
+      throw new BadRequestException(
+        `Los usuarios con rol ${rolCodigo} deben tener una sede asignada`,
+      );
+    }
   }
 }

@@ -17,6 +17,7 @@ import { obtenerIpOrigen } from '../common/utils/request-ip.util.js';
 import { CrearUsuarioDto } from './dto/crear-usuario.dto.js';
 import { ActualizarRolDto } from './dto/actualizar-rol.dto.js';
 import { ActualizarEstadoDto } from './dto/actualizar-estado.dto.js';
+import { ActualizarLocalUsuarioDto } from './dto/actualizar-local.dto.js';
 import { UsuariosService } from './usuarios.service.js';
 
 @Controller('usuarios')
@@ -61,6 +62,21 @@ export class UsuariosController {
     @Req() req: Request,
   ) {
     return this.usuariosService.actualizarEstado(
+      id,
+      dto,
+      admin.id,
+      obtenerIpOrigen(req),
+    );
+  }
+
+  @Patch(':id/local')
+  actualizarLocal(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: ActualizarLocalUsuarioDto,
+    @UsuarioActual() admin: UsuarioJwt,
+    @Req() req: Request,
+  ) {
+    return this.usuariosService.actualizarLocal(
       id,
       dto,
       admin.id,

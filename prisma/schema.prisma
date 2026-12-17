@@ -36,6 +36,7 @@ enum EstadoDelivery {
 }
 
 enum EstadoRonda {
+  nuevo
   en_preparacion
   listo_para_servir
   servido
@@ -69,6 +70,8 @@ model Usuario {
   activo           Boolean        @default(true)
   rolId            Int
   rol              Role           @relation(fields: [rolId], references: [id])
+  localId          Int?
+  local            Local?         @relation(fields: [localId], references: [id])
   creadoEn         DateTime       @default(now())
   actualizadoEn    DateTime       @updatedAt
 
@@ -121,6 +124,7 @@ model Local {
   activo        Boolean  @default(true)
   actualizadoEn DateTime @updatedAt
   pedidos       Pedido[]
+  usuarios      Usuario[]
 }
 
 model Equipo {
@@ -170,7 +174,7 @@ model RondaPedido {
   pedidoId     Int
   pedido       Pedido      @relation(fields: [pedidoId], references: [id], onDelete: Cascade)
   numeroRonda  Int
-  estado       EstadoRonda @default(en_preparacion)
+  estado       EstadoRonda @default(nuevo)
   notasRonda   String?
   creadoEn     DateTime    @default(now())
   actualizadoEn DateTime   @updatedAt

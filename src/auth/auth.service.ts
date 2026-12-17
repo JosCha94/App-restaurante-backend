@@ -77,6 +77,7 @@ export class AuthService {
         rolCodigo,
         nombres: usuario.nombres,
         apellidos: usuario.apellidos,
+        localId: usuario.localId,
       },
     };
   }

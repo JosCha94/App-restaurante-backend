@@ -54,9 +54,23 @@ Contraseña por defecto para todos: `Admin123!`
 | `45678901`  | ADMIN            | admin@restaurante.pe      |
 | `12345678`  | GESTOR_CONTENIDO | contenido@restaurante.pe  |
 | `87654321`  | CAMARERO         | camarero@restaurante.pe   |
+| `33445566`  | COCINA           | cocina@restaurante.pe     |
 | `CE123456789` | DELIVERY       | delivery@restaurante.pe   |
 
 ## Ejemplos de payloads
+
+### Usuarios (ADMIN)
+
+Además de crear usuarios y cambiar rol/estado, cada cuenta puede vincularse a una sede (`localId` → tabla `Local`).
+
+- `POST /usuarios` — cuerpo opcional `localId` (obligatorio si `rolCodigo` es `CAMARERO` o `COCINA`)
+- `PATCH /usuarios/:id/local` — `{ "localId": 1 }` o `{ "localId": null }` (camarero y cocina no pueden quedar sin sede)
+
+### Pedidos en tiempo real (WebSocket)
+
+Namespace Socket.IO: `/pedidos` (mismo host/puerto HTTP). Handshake: `auth.token` = JWT.
+
+Salas: `admin`, `delivery`, `local:{id}`. Evento `pedido.actualizado` al crear, asignar, cambiar ronda o cerrar.
 
 ### Login
 
@@ -148,6 +162,7 @@ Cabecera: `Authorization: Bearer <accessToken>`
 - **ADMIN**: acceso total, auditoría e historial de pedidos.
 - **GESTOR_CONTENIDO**: páginas, platos y locales (sin pedidos ni usuarios).
 - **CAMARERO**: pedidos `local`.
+- **COCINA**: pedidos `local`; marca rondas como listo para servir.
 - **DELIVERY**: pedidos `delivery`.
 
 ## Scripts útiles

@@ -2,8 +2,11 @@ import {
   IsEmail,
   IsEnum,
   IsIn,
+  IsInt,
   IsNotEmpty,
+  IsOptional,
   IsString,
+  Min,
   MinLength,
 } from 'class-validator';
 import { TipoDocumento } from '@prisma/client';
@@ -42,4 +45,9 @@ export class CrearUsuarioDto {
     message: `rolCodigo debe ser uno de: ${ROLES_VALIDOS.join(', ')}`,
   })
   rolCodigo!: RolCodigo;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  localId?: number;
 }

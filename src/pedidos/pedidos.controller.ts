@@ -35,7 +35,7 @@ export class PedidosController {
   }
 
   @Get()
-  @Roles(ROLES.ADMIN, ROLES.CAMARERO, ROLES.DELIVERY)
+  @Roles(ROLES.ADMIN, ROLES.CAMARERO, ROLES.COCINA, ROLES.DELIVERY)
   listar(
     @Query() query: ConsultaPedidosDto,
     @UsuarioActual() usuario: UsuarioJwt,
@@ -70,7 +70,7 @@ export class PedidosController {
   }
 
   @Patch('rondas/:rondaId/estado')
-  @Roles(ROLES.CAMARERO, ROLES.ADMIN)
+  @Roles(ROLES.CAMARERO, ROLES.COCINA, ROLES.ADMIN)
   actualizarEstadoRonda(
     @Param('rondaId', ParseIntPipe) rondaId: number,
     @Body() dto: ActualizarEstadoRondaDto,

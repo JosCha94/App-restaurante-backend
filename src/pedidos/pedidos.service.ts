@@ -21,11 +21,13 @@ import { ActualizarEstadoRondaDto } from './dto/actualizar-estado-ronda.dto.js';
 import { ActualizarEstadoDeliveryDto } from './dto/actualizar-estado-delivery.dto.js';
 import { AuditoriaService } from '../auditoria/auditoria.service.js';
 import type { UsuarioJwt } from '../auth/interfaces/usuario-jwt.interface.js';
-import { ROLES } from '../common/constants/roles.js';
+import { ROLES, type RolCodigo } from '../common/constants/roles.js';
+import { PedidosGateway } from './pedidos.gateway.js';
 import { generarCodigoPedido } from './utils/codigo-pedido.util.js';
 import { Decimal } from '@prisma/client/runtime/library';
 
 const TRANSICIONES_RONDA: Record<EstadoRonda, EstadoRonda[]> = {
+  [EstadoRonda.nuevo]: [EstadoRonda.en_preparacion],
   [EstadoRonda.en_preparacion]: [EstadoRonda.listo_para_servir],
   [EstadoRonda.listo_para_servir]: [EstadoRonda.servido],
   [EstadoRonda.servido]: [],
@@ -42,6 +44,7 @@ export class PedidosService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly auditoria: AuditoriaService,
+    private readonly pedidosGateway: PedidosGateway,
   ) {}
 
   async crear(dto: CrearPedidoDto) {
@@ -58,7 +61,7 @@ export class PedidosService {
       }
     }
 
-    return this.prisma.$transaction(async (tx) => {
+    const pedido = await this.prisma.$transaction(async (tx) => {
       const { itemsData, total } = await this.construirItemsDesdePlatos(
         tx,
         dto.items,
@@ -79,7 +82,7 @@ export class PedidosService {
           rondas: {
             create: {
               numeroRonda: 1,
-              estado: EstadoRonda.en_preparacion,
+              estado: EstadoRonda.nuevo,
               items: { create: itemsData },
             },
           },
@@ -95,19 +98,25 @@ export class PedidosService {
           pedidoId: pedido.id,
           rondaId: pedido.rondas[0]?.id,
           estadoAnterior: null,
-          estadoNuevo: EstadoRonda.en_preparacion,
+          estadoNuevo: EstadoRonda.nuevo,
           cambiadoPorId: null,
         },
       });
 
       return pedido;
     });
+
+    this.emitirCambio('pedido.creado', pedido);
+    return pedido;
   }
 
   async listar(query: ConsultaPedidosDto, usuario: UsuarioJwt) {
     const where: Prisma.PedidoWhereInput = {};
 
-    if (usuario.rolCodigo === ROLES.CAMARERO) {
+    if (
+      usuario.rolCodigo === ROLES.CAMARERO ||
+      usuario.rolCodigo === ROLES.COCINA
+    ) {
       where.modalidad = ModalidadPedido.local;
     } else if (usuario.rolCodigo === ROLES.DELIVERY) {
       where.modalidad = ModalidadPedido.delivery;
@@ -115,7 +124,8 @@ export class PedidosService {
 
     if (query.modalidad) {
       if (
-        (usuario.rolCodigo === ROLES.CAMARERO &&
+        ((usuario.rolCodigo === ROLES.CAMARERO ||
+          usuario.rolCodigo === ROLES.COCINA) &&
           query.modalidad !== ModalidadPedido.local) ||
         (usuario.rolCodigo === ROLES.DELIVERY &&
           query.modalidad !== ModalidadPedido.delivery)
@@ -125,9 +135,7 @@ export class PedidosService {
       where.modalidad = query.modalidad;
     }
 
-    if (query.localId) {
-      where.localId = query.localId;
-    }
+    this.aplicarFiltroSedeListado(query.localId, usuario, where);
 
     if (query.q?.trim()) {
       const termino = query.q.trim();
@@ -175,13 +183,14 @@ export class PedidosService {
       throw new ForbiddenException('No puede asignarse pedidos');
     }
 
-    return this.prisma.$transaction(async (tx) => {
+    const asignados = await this.prisma.$transaction(async (tx) => {
       const resultados = [];
       for (const pedidoId of dto.pedidoIds) {
         const pedido = await tx.pedido.findUnique({ where: { id: pedidoId } });
         if (!pedido) {
           throw new NotFoundException(`Pedido ${pedidoId} no encontrado`);
         }
+        this.asegurarPedidoDeSuSede(pedido, usuario);
         if (pedido.estadoCuenta !== EstadoCuenta.en_curso) {
           throw new BadRequestException(
             `El pedido ${pedido.codigoPedido} no está en curso`,
@@ -259,6 +268,11 @@ export class PedidosService {
 
       return resultados;
     });
+
+    for (const p of asignados) {
+      this.emitirCambio('pedido.asignado', p);
+    }
+    return asignados;
   }
 
   async agregarRonda(
@@ -274,6 +288,7 @@ export class PedidosService {
     if (!pedido) {
       throw new NotFoundException('Pedido no encontrado');
     }
+    this.asegurarPedidoDeSuSede(pedido, usuario);
     if (pedido.modalidad !== ModalidadPedido.local) {
       throw new BadRequestException(
         'Los pedidos delivery solo admiten una ronda',
@@ -292,7 +307,7 @@ export class PedidosService {
     const siguienteNumero =
       Math.max(...pedido.rondas.map((r) => r.numeroRonda), 0) + 1;
 
-    return this.prisma.$transaction(async (tx) => {
+    const rondaCreada = await this.prisma.$transaction(async (tx) => {
       const { itemsData, total: totalRonda } =
         await this.construirItemsDesdePlatos(tx, dto.items);
 
@@ -300,7 +315,7 @@ export class PedidosService {
         data: {
           pedidoId,
           numeroRonda: siguienteNumero,
-          estado: EstadoRonda.en_preparacion,
+          estado: EstadoRonda.nuevo,
           notasRonda: dto.notasRonda ?? null,
           items: { create: itemsData },
         },
@@ -318,7 +333,7 @@ export class PedidosService {
           pedidoId,
           rondaId: ronda.id,
           estadoAnterior: null,
-          estadoNuevo: `ronda_${siguienteNumero}:${EstadoRonda.en_preparacion}`,
+          estadoNuevo: `ronda_${siguienteNumero}:${EstadoRonda.nuevo}`,
           cambiadoPorId: usuario.id,
         },
       });
@@ -338,6 +353,9 @@ export class PedidosService {
 
       return ronda;
     });
+
+    this.emitirCambio('ronda.creada', pedido);
+    return rondaCreada;
   }
 
   async actualizarEstadoRonda(
@@ -353,14 +371,29 @@ export class PedidosService {
     if (!ronda) {
       throw new NotFoundException('Ronda no encontrada');
     }
+    this.asegurarPedidoDeSuSede(ronda.pedido, usuario);
     if (ronda.pedido.modalidad !== ModalidadPedido.local) {
       throw new BadRequestException('Estado de ronda aplica solo a pedidos local');
     }
-    if (
-      usuario.rolCodigo === ROLES.CAMARERO &&
-      ronda.pedido.camareroId !== usuario.id
-    ) {
-      throw new ForbiddenException('El pedido no está asignado a usted');
+    if (usuario.rolCodigo === ROLES.CAMARERO) {
+      if (ronda.pedido.camareroId !== usuario.id) {
+        throw new ForbiddenException('El pedido no está asignado a usted');
+      }
+      if (dto.estado !== EstadoRonda.servido) {
+        throw new ForbiddenException(
+          'El camarero solo puede marcar rondas como servidas',
+        );
+      }
+    }
+    if (usuario.rolCodigo === ROLES.COCINA) {
+      if (
+        dto.estado !== EstadoRonda.en_preparacion &&
+        dto.estado !== EstadoRonda.listo_para_servir
+      ) {
+        throw new ForbiddenException(
+          'Cocina solo puede iniciar preparación o marcar listo para servir',
+        );
+      }
     }
 
     const permitidos = TRANSICIONES_RONDA[ronda.estado];
@@ -396,6 +429,7 @@ export class PedidosService {
       ipOrigen,
     });
 
+    this.emitirCambio('ronda.actualizada', ronda.pedido);
     return actualizada;
   }
 
@@ -411,6 +445,7 @@ export class PedidosService {
     if (!pedido) {
       throw new NotFoundException('Pedido no encontrado');
     }
+    this.asegurarPedidoDeSuSede(pedido, usuario);
     if (pedido.modalidad !== ModalidadPedido.delivery) {
       throw new BadRequestException('El pedido no es de modalidad delivery');
     }
@@ -465,6 +500,7 @@ export class PedidosService {
       ipOrigen,
     });
 
+    this.emitirCambio('delivery.actualizado', actualizado);
     return actualizado;
   }
 
@@ -479,6 +515,7 @@ export class PedidosService {
     if (!pedido) {
       throw new NotFoundException('Pedido no encontrado');
     }
+    this.asegurarPedidoDeSuSede(pedido, usuario);
     if (pedido.modalidad !== ModalidadPedido.local) {
       throw new BadRequestException(
         'Solo pedidos en local pueden cerrarse desde esta acción',
@@ -519,6 +556,7 @@ export class PedidosService {
       ipOrigen,
     });
 
+    this.emitirCambio('cuenta.cerrada', actualizado);
     return actualizado;
   }
 
@@ -542,6 +580,70 @@ export class PedidosService {
         },
       },
     });
+  }
+
+  private emitirCambio(
+    tipo: string,
+    pedido: { id: number; modalidad: ModalidadPedido; localId: number | null },
+  ) {
+    this.pedidosGateway.notificarCambio({
+      tipo,
+      pedidoId: pedido.id,
+      modalidad: pedido.modalidad,
+      localId: pedido.localId,
+    });
+  }
+
+  private readonly rolesRestringidosPorSede: RolCodigo[] = [
+    ROLES.CAMARERO,
+    ROLES.COCINA,
+    ROLES.DELIVERY,
+  ];
+
+  private usuarioRestringidoPorSede(usuario: UsuarioJwt): boolean {
+    return this.rolesRestringidosPorSede.includes(usuario.rolCodigo);
+  }
+
+  private sedeOperativaUsuario(usuario: UsuarioJwt): number {
+    if (usuario.localId == null) {
+      throw new ForbiddenException(
+        'Su usuario no tiene una sede asignada. Contacte al administrador.',
+      );
+    }
+    return usuario.localId;
+  }
+
+  private aplicarFiltroSedeListado(
+    localIdConsulta: number | undefined,
+    usuario: UsuarioJwt,
+    where: Prisma.PedidoWhereInput,
+  ) {
+    if (this.usuarioRestringidoPorSede(usuario)) {
+      const sede = this.sedeOperativaUsuario(usuario);
+      if (localIdConsulta !== undefined && localIdConsulta !== sede) {
+        throw new ForbiddenException(
+          'No puede consultar pedidos de otra sede',
+        );
+      }
+      where.localId = sede;
+      return;
+    }
+    if (localIdConsulta !== undefined) {
+      where.localId = localIdConsulta;
+    }
+  }
+
+  private asegurarPedidoDeSuSede(
+    pedido: { localId: number | null },
+    usuario: UsuarioJwt,
+  ) {
+    if (!this.usuarioRestringidoPorSede(usuario)) {
+      return;
+    }
+    const sede = this.sedeOperativaUsuario(usuario);
+    if (pedido.localId !== sede) {
+      throw new ForbiddenException('El pedido pertenece a otra sede');
+    }
   }
 
   private async construirItemsDesdePlatos(
